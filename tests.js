@@ -196,6 +196,7 @@ function getSystemTests_() {
     testR31ThemeWeekendAndCellEventDisplayContract_,
     testR31ThemeSurfaceParityContract_,
     testR31UnlimitedEventTypeColorsContract_,
+    testThemeEventTypeFillBackground_,
     testR32ProjectEditLeaseSchemaAndOwnershipContract_,
     testR32ProjectEditLeaseConcurrencyContract_,
     testR32MutationAndSuggestionFallbackContract_,
@@ -690,6 +691,65 @@ function testR31UnlimitedEventTypeColorsContract_() {
   assertTrue_(html.indexOf("styleMountedEventChip(chip, state.activeTheme, role,calendarThemeEventDisplayClient_(info),eventTypeId)")!==-1,'FullCalendar deve passar o tipo até o resolvedor cromático do Tema.');
   assertTrue_(html.indexOf('themeColorForEventTypeClient(state.activeTheme,el.eventTypeId.value,role)')!==-1,'A amostra do cadastro de Tipo também deve refletir eventual associação específica do Tema ativo.');
   assertTrue_(html.indexOf('escapeHtmlClient(sampleNames[eventIndex])')!==-1,'A prévia do editor deve escapar nomes de Tipos de Evento antes de inseri-los no HTML.');
+}
+
+function testThemeEventTypeFillBackground_() {
+  const recess={id:'TYPE-RECESSO',code:'RECESSO',visualRole:'ATENCAO',schoolDayEffect:'NAO_LETIVO'};
+  const notice={id:'TYPE-AVISO',code:'AVISO',visualRole:'INFORMATIVO',schoolDayEffect:'NEUTRO'};
+  const types={'TYPE-RECESSO':recess,'TYPE-AVISO':notice};
+  const events=[
+    {eventTypeId:recess.id,title:'Recesso',startDate:'2027-09-29',endDate:'2027-10-05'},
+    {eventTypeId:notice.id,title:'Aviso',startDate:'2027-10-06',endDate:''}
+  ];
+  const holidays={holidays:[
+    {id:'FIXO',name:'Feriado fixo',active:true,nature:'FIXO',month:10,day:12},
+    {id:'VARIAVEL',name:'Feriado variável',active:true,nature:'VARIAVEL'}
+  ],occurrences:[{holidayId:'VARIAVEL',year:2027,date:'2027-10-13'}]};
+  const school={dates:['2027-10-05','2027-10-06'],byMonth:{'2027-10':2}};
+  const exceptions=[{date:'2027-10-05',description:'Reposição'}];
+  const base=Object.assign({},DEFAULT_THEMES[0],{name:'Tema de teste',calendarEventDisplay:'NONE'});
+  function month(theme) {
+    return buildPreviewMonth_(2027,10,events,school,holidays,exceptions,theme,types,true);
+  }
+  const general=month(base);
+  ['2027-10-01','2027-10-03','2027-10-12','2027-10-13'].forEach(function(date){
+    assertEquals_(base.eventColors[3],general.dayBackgrounds[date].color,'Recesso e feriados usam a cor geral Atenção.');
+  });
+  assertFalse_(!!general.dayBackgrounds['2027-10-05'],'A reposição restabelece o dia letivo.');
+
+  const legacy=Object.assign({},base,{eventTypeColors:[{eventTypeId:recess.id,color:'#123456'}]});
+  const legacyRow=themeClientToRow_(legacy);
+  const legacyRead=themeRowToClient_(legacyRow);
+  assertEquals_(false,legacyRead.eventTypeColors[0].fillBackground,'Uma personalização antiga abre com fundo desligado.');
+  const unchecked=month(legacyRead);
+  assertEquals_(0,Object.keys(unchecked.dayBackgrounds).length,'A personalização desligada mantém os fundos de Recesso e feriados desligados.');
+  assertTrue_(unchecked.events.some(function(event){return event.title==='Feriado fixo'&&event.color==='#123456';}),'A lista continua usando a cor específica.');
+
+  const draft=Object.assign({},base,{eventTypeColors:[
+    {eventTypeId:recess.id,color:'#123456',fillBackground:true},
+    {eventTypeId:notice.id,color:'#abcdef',fillBackground:true}
+  ]});
+  const validated=validateThemePayload_(draft);
+  assertTrue_(validated.ok,'O cadastro deve aceitar a opção por tipo.');
+  const row=themeClientToRow_(validated.theme);
+  const reopened=themeRowToClient_(row);
+  assertEquals_(true,reopened.eventTypeColors[0].fillBackground,'Salvar e reabrir o tema deve preservar a opção ligada.');
+  const configured=month(reopened);
+  ['2027-10-01','2027-10-03','2027-10-12','2027-10-13'].forEach(function(date){
+    assertEquals_('#123456',configured.dayBackgrounds[date].color,'Recesso e feriados usam a mesma cor específica.');
+  });
+  assertFalse_(!!configured.dayBackgrounds['2027-10-05'],'O fundo não deve encobrir a reposição.');
+  assertEquals_('#abcdef',configured.dayBackgrounds['2027-10-06'].color,'A opção explícita vale para um evento neutro.');
+  assertTrue_(configured.schoolDays.has('2027-10-06'),'O fundo do aviso não altera a contagem letiva.');
+
+  const imported=projectImportRemapThemeEventTypeColors_(row,{'TYPE-RECESSO':'NOVO-RECESSO','TYPE-AVISO':'NOVO-AVISO'},false);
+  const importedTheme=themeRowToClient_(imported);
+  assertEquals_('NOVO-RECESSO',importedTheme.eventTypeColors[0].eventTypeId,'A importação deve remapear o tipo.');
+  assertEquals_(true,importedTheme.eventTypeColors[0].fillBackground,'A importação deve preservar o preenchimento.');
+  const disabled=Object.assign({},row,{event_type_colors_json:JSON.stringify([
+    {eventTypeId:recess.id,color:'#123456',fillBackground:false},draft.eventTypeColors[1]
+  ])});
+  assertFalse_(projectImportComparable_('THEMES',row)===projectImportComparable_('THEMES',disabled),'A importação deve distinguir temas com preenchimentos diferentes.');
 }
 
 /** R32 — a posse de edição é persistida por Projeto e vinculada à sessão e à aba autenticadas. */

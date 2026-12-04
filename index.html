@@ -557,6 +557,9 @@
     .theme-event-type-color-row select { min-width:0; }
     .theme-event-type-color-row input[type=color] { width:72px; height:38px; border:1px solid var(--line); border-radius:8px; padding:2px; background:transparent; }
     .theme-event-type-color-row button { min-height:38px; }
+    .theme-event-type-color-row .theme-event-type-fill { grid-column:1/-1; display:flex; align-items:center; gap:8px; width:fit-content; cursor:pointer; }
+    .theme-event-type-color-row .theme-event-type-fill input { flex:none; width:16px; height:16px; min-height:0; margin:0; padding:0; accent-color:var(--accent); }
+    .theme-event-type-color-row .theme-event-type-fill input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
     .theme-event-type-colors-empty { padding:10px 12px; border:1px dashed var(--line); border-radius:10px; color:var(--muted); font-size:11px; }
     .theme-event-type-colors-actions { margin-top:8px; display:flex; justify-content:flex-start; }
     .theme-actions { display:flex; gap:8px; flex-wrap:wrap; }
@@ -2384,7 +2387,7 @@ body{font-size:14px}
                       <label>Fundo<input id="themePageBg" type="color"></label><label>Folha<input id="themeSurfaceBg" type="color"></label><label>Texto<input id="themeTextColor" type="color"></label><label>Destaque da folha<input id="themeAccentColor" type="color"></label>
                     </div>
                     <div class="field"><label>Cores dos tipos de evento</label><div class="theme-color-grid"><label>Principal<input id="themeEventColor1" type="color"></label><label>Secundária<input id="themeEventColor2" type="color"></label><label>Destaque<input id="themeEventColor3" type="color"></label><label>Atenção<input id="themeEventColor4" type="color"></label><label>Informativa<input id="themeEventColor5" type="color"></label><label>Neutra<input id="themeEventColor6" type="color"></label></div><div class="field-hint">A cor escolhida é usada no calendário, na prévia e no PDF para essa função visual. A Aparência da Mesa é independente.</div></div>
-                    <div class="field"><label>Cores específicas por tipo de evento</label><div class="field-hint">Opcional. Adicione quantas associações quiser. A cor específica prevalece sobre a função visual desse tipo no calendário, na Prévia e no PDF. A Aparência da Mesa não é alterada.</div><div class="theme-event-type-colors" id="themeEventTypeColorsList"></div><div class="theme-event-type-colors-actions"><button class="quiet-btn" id="addThemeEventTypeColorBtn" type="button">Adicionar tipo e cor</button></div></div>
+                    <div class="field"><label>Cores específicas por tipo de evento</label><div class="field-hint">A cor específica prevalece sobre a paleta geral. Marque Colorir o fundo para preencher as células dos dias no PDF. A configuração de Recesso também vale para os feriados.</div><div class="theme-event-type-colors" id="themeEventTypeColorsList"></div><div class="theme-event-type-colors-actions"><button class="quiet-btn" id="addThemeEventTypeColorBtn" type="button">Adicionar tipo e cor</button></div></div>
                     <div class="field"><label class="switch-field"><input id="themeCustomWeekendColor" type="checkbox"> Usar uma cor própria nas colunas de sábado e domingo</label><div class="conditional-field" id="themeWeekendColorField" hidden><label for="themeWeekendColor">Cor de sábado e domingo</label><input id="themeWeekendColor" type="color" value="#f4f7f4"></div><div class="field-hint">Sem personalização, as duas colunas usam a cor “Fundo” do tema.</div></div>
                   </div>
                 </section>
@@ -8087,12 +8090,23 @@ body{font-size:14px}
       if(!el.themeEventTypeColorsList)return [];
       return Array.from(el.themeEventTypeColorsList.querySelectorAll('.theme-event-type-color-row')).map(function(row){
         const select=row.querySelector('select'),input=row.querySelector('input[type=color]');
-        return {eventTypeId:String(select&&select.value||''),color:String(input&&input.value||'#287a3f').toLowerCase()};
+        const fillBackground=row.querySelector('input[type=checkbox]');
+        return {
+          eventTypeId:String(select&&select.value||''),
+          color:String(input&&input.value||'#287a3f').toLowerCase(),
+          fillBackground:!!(fillBackground&&fillBackground.checked)
+        };
       });
     }
     function renderThemeEventTypeColors_(items){
       if(!el.themeEventTypeColorsList)return;
-      const associations=Array.isArray(items)?items.map(function(item){return {eventTypeId:String(item&&item.eventTypeId||''),color:/^#[0-9a-fA-F]{6}$/.test(String(item&&item.color||''))?String(item.color).toLowerCase():'#287a3f'};}):[];
+      const associations=Array.isArray(items)?items.map(function(item){
+        return {
+          eventTypeId:String(item&&item.eventTypeId||''),
+          color:/^#[0-9a-fA-F]{6}$/.test(String(item&&item.color||''))?String(item.color).toLowerCase():'#287a3f',
+          fillBackground:!!(item&&item.fillBackground===true)
+        };
+      }):[];
       el.themeEventTypeColorsList.replaceChildren();
       if(!associations.length){const empty=document.createElement('div');empty.className='theme-event-type-colors-empty';empty.textContent='Nenhuma cor específica. Os tipos seguem a paleta por função visual.';el.themeEventTypeColorsList.appendChild(empty);return;}
       const types=themeEventTypesForColors_(),used=associations.map(function(item){return item.eventTypeId;});
@@ -8105,10 +8119,14 @@ body{font-size:14px}
         select.value=item.eventTypeId;
         const color=document.createElement('input');color.type='color';color.value=item.color;color.setAttribute('aria-label','Cor específica da associação '+(index+1));
         const remove=document.createElement('button');remove.type='button';remove.className='quiet-btn';remove.textContent='Remover';remove.setAttribute('aria-label','Remover cor específica '+(index+1));
+        const fillLabel=document.createElement('label');fillLabel.className='theme-event-type-fill';
+        const fillBackground=document.createElement('input');fillBackground.type='checkbox';fillBackground.checked=item.fillBackground;
+        fillLabel.append(fillBackground,'Colorir o fundo');
         select.addEventListener('change',function(){renderThemeEventTypeColors_(themeEventTypeColorsFromForm_());renderThemePreview();});
         color.addEventListener('input',renderThemePreview);color.addEventListener('change',renderThemePreview);
+        fillBackground.addEventListener('change',renderThemePreview);
         remove.addEventListener('click',function(){const next=themeEventTypeColorsFromForm_();next.splice(index,1);renderThemeEventTypeColors_(next);renderThemePreview();});
-        row.append(select,color,remove);el.themeEventTypeColorsList.appendChild(row);
+        row.append(select,color,remove,fillLabel);el.themeEventTypeColorsList.appendChild(row);
       });
     }
     function addThemeEventTypeColor(){
@@ -8116,7 +8134,7 @@ body{font-size:14px}
       const available=themeEventTypesForColors_().find(function(type){return !used[String(type.id)];});
       if(!available){showModalFeedback(el.themeFeedback,'Todos os tipos disponíveis já possuem uma cor específica neste tema.',true);return;}
       const draft=themeDraftFromForm();
-      associations.push({eventTypeId:String(available.id),color:themeColorForVisualRoleClient(draft,available.visualRole||'PRINCIPAL')});
+      associations.push({eventTypeId:String(available.id),color:themeColorForVisualRoleClient(draft,available.visualRole||'PRINCIPAL'),fillBackground:false});
       renderThemeEventTypeColors_(associations);renderThemePreview();
     }
     function themeDraftFromForm(){return {id:el.themeId.value,version:Number(el.themeVersion.value||0),name:el.themeName.value.trim(),headerText:el.themeHeaderText.value.trim(),footerText:el.themeFooterText.value.trim(),logoUrl:el.themeLogoUrl.value.trim(),pageBg:el.themePageBg.value,surfaceBg:el.themeSurfaceBg.value,textColor:el.themeTextColor.value,mutedColor:el.themeMutedColor.value||'#667069',accentColor:el.themeAccentColor.value,eventColors:[el.themeEventColor1.value,el.themeEventColor2.value,el.themeEventColor3.value,el.themeEventColor4.value,el.themeEventColor5.value,el.themeEventColor6.value],eventTypeColors:themeEventTypeColorsFromForm_(),weekendColor:el.themeCustomWeekendColor.checked?el.themeWeekendColor.value:'',calendarEventDisplay:el.themeCalendarEventDisplay.value,backgroundMode:el.themeBackgroundMode.value,backgroundValue:el.themeBackgroundMode.value==='IMAGE'?el.themeBackgroundValue.value.trim():el.themePageBg.value,monthEventsLayout:el.themeMonthEventsLayout.value,monthsPerPage:Number(el.themeMonthsPerPage.value||4),pageOrientation:el.themePageOrientation.value,showWeeklyTotals:el.themeShowWeeklyTotals.checked,weeklyTotalsPosition:el.themeWeeklyTotalsPosition.value,monthlyTotalPosition:el.themeMonthlyTotalPosition.value,active:true};}
@@ -8194,18 +8212,39 @@ body{font-size:14px}
       const availableTypes=themeEventTypesForColors_();
       const mappedTypes=(t.eventTypeColors||[]).map(function(item){return availableTypes.find(function(type){return String(type.id)===String(item.eventTypeId);})||{id:item.eventTypeId,name:'Tipo personalizado',visualRole:'PRINCIPAL'};});
       const sampleTypes=mappedTypes.concat(availableTypes.filter(function(type){return !mappedTypes.some(function(mapped){return String(mapped.id)===String(type.id);});})).slice(0,2);
-      while(sampleTypes.length<2)sampleTypes.push({id:'',name:sampleTypes.length?'Feriado':'Reunião',visualRole:sampleTypes.length?'ATENCAO':'PRINCIPAL'});
+      while(sampleTypes.length<2){
+        const previewHoliday=sampleTypes.length===1;
+        sampleTypes.push({id:'',name:previewHoliday?'Feriado':'Reunião',visualRole:'PRINCIPAL',previewHoliday:previewHoliday});
+      }
       const sampleNames=sampleTypes.map(function(type){return String(type.name||'Evento');});
-      const sampleColors=sampleTypes.map(function(type){return themeColorForEventTypeClient(t,type.id,type.visualRole||'PRINCIPAL');});
+      const overrides=new Map(t.eventTypeColors.map(function(item){return [item.eventTypeId,item];}));
+      const isRecess=function(type){return String(type.code||'').trim().toUpperCase()==='RECESSO';};
+      const recessType=sampleTypes.find(isRecess)||(state.calendarEventTypes||[]).find(isRecess)||availableTypes.find(isRecess);
+      const recessOverride=recessType&&overrides.get(String(recessType.id));
+      const sampleStyles=sampleTypes.map(function(type){
+        const shared=type.previewHoliday||isRecess(type);
+        const override=type.previewHoliday?recessOverride:overrides.get(String(type.id));
+        return {
+          color:override?override.color:themeColorForVisualRoleClient(t,shared?'ATENCAO':type.visualRole),
+          fillBackground:override?override.fillBackground:shared||type.schoolDayEffect==='NAO_LETIVO'
+        };
+      });
       const cells = Array.from({ length: 21 }, function(_, i) {
         const day=i+1,weekend=i%7===0||i%7===6;
         let eventMark='';
+        let background=weekend?weekendBg:t.surfaceBg;
+        let text=t.textColor;
         if(day===3||day===8){
           const eventIndex=day===3?0:1;
-          if(display==='NAMES')eventMark='<small class="theme-preview-cell-event" style="color:'+sampleColors[eventIndex]+'">'+escapeHtmlClient(sampleNames[eventIndex])+'</small>';
-          if(display==='DOTS')eventMark='<small class="theme-preview-cell-dots"><i style="background:'+sampleColors[eventIndex]+'"></i></small>';
+          const style=sampleStyles[eventIndex];
+          if(style.fillBackground){
+            background=style.color;
+            text=hexRelativeLuminance(background)>.179?'#000000':'#ffffff';
+          }
+          if(display==='NAMES')eventMark='<small class="theme-preview-cell-event" style="color:'+(style.fillBackground?text:style.color)+'">'+escapeHtmlClient(sampleNames[eventIndex])+'</small>';
+          if(display==='DOTS')eventMark='<small class="theme-preview-cell-dots"><i style="background:'+style.color+(style.fillBackground?';outline:1px solid '+text:'')+'"></i></small>';
         }
-        return '<span style="background:'+(weekend?weekendBg:t.surfaceBg)+'">'+day+eventMark+'</span>';
+        return '<span style="background:'+background+';color:'+text+'">'+day+eventMark+'</span>';
       }).join('');
       const weekly = t.showWeeklyTotals ? '<div style="font-size:10px;margin:5px 0">S1=5 · S2=5 · S3=5 · S4=5 · S5=2<div>seg=5 · ter=5 · qua=4 · qui=4 · sex=4 · sáb=0 · dom=0</div></div>' : '';
       const monthlyBefore = t.monthlyTotalPosition === 'BELOW_TITLE' ? '<div style="font-size:10px;color:' + t.accentColor + '"><i style="display:inline-block;width:6px;height:6px;border-radius:50%;background:'+t.accentColor+';margin-right:4px"></i>Total: 22</div>' : '';

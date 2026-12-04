@@ -173,7 +173,8 @@ function normalizeThemeEventTypeColors_(value) {
   return items.map(function(item) {
     return {
       eventTypeId: String(item && item.eventTypeId || '').trim(),
-      color: String(item && item.color || '').trim().toLowerCase()
+      color: String(item && item.color || '').trim().toLowerCase(),
+      fillBackground: !!(item && item.fillBackground === true)
     };
   });
 }
@@ -1335,14 +1336,26 @@ function buildPreviewMonth_(year, month, events, school, holidayData, exceptions
   const monthEnd = monthKey+'-'+pad2_(end.getUTCDate());
   const monthEvents = [];
   const dayItems = {};
-  const nonSchoolDays = {};
-  const specificColors = new Set(pdfMode ? readThemeEventTypeColors_(theme.eventTypeColors).map(function(item){
-    return item.eventTypeId;
+  const schoolDays = pdfMode ? new Set((school.dates || []).filter(function(iso){
+    return iso.slice(0,7) === monthKey;
+  })) : null;
+  const dayBackgrounds = {};
+  const specificColors = new Map(pdfMode ? readThemeEventTypeColors_(theme.eventTypeColors).map(function(item){
+    return [item.eventTypeId,item];
   }) : []);
-  function setNonSchoolColor_(iso,color,priority){
-    const previous=nonSchoolDays[iso];
+  // Feriados do catálogo compartilham a configuração do tipo Recesso no PDF.
+  const recessType = pdfMode && Object.values(eventTypeMap || {}).find(function(type){
+    return String(type.code || '').trim().toUpperCase() === 'RECESSO';
+  });
+  const recessOverride = recessType && specificColors.get(String(recessType.id).trim());
+  const holidayColor = recessOverride ? recessOverride.color : themeColorForVisualRole_(theme,'ATENCAO');
+  const fillHolidayBackground = !recessOverride || recessOverride.fillBackground;
+
+  function setDayBackground_(iso,color,priority,nonSchoolOnly){
+    if(nonSchoolOnly&&schoolDays.has(iso))return;
+    const previous=dayBackgrounds[iso];
     if(!previous||priority>previous.priority||(priority===previous.priority&&color<previous.color)){
-      nonSchoolDays[iso]={color:color,priority:priority};
+      dayBackgrounds[iso]={color:color,priority:priority};
     }
   }
   const eventCellDisplay = THEME_CALENDAR_EVENT_DISPLAYS.indexOf(String(theme.calendarEventDisplay || '').toUpperCase()) !== -1 ? String(theme.calendarEventDisplay).toUpperCase() : 'DOTS';
@@ -1388,13 +1401,19 @@ function buildPreviewMonth_(year, month, events, school, holidayData, exceptions
 
   events.forEach(function(event) {
     const type = eventTypeMap && eventTypeMap[event.eventTypeId];
-    const color = themeColorForEventType_(theme, event.eventTypeId, type ? type.visualRole : 'PRINCIPAL');
-    if(pdfMode&&type&&type.schoolDayEffect==='NAO_LETIVO'&&eventIntersectsMonth_(event)){
+    const isRecess = !!recessType && type === recessType;
+    const association = specificColors.get(String(event.eventTypeId || '').trim());
+    const role = type ? type.visualRole : 'PRINCIPAL';
+    const color = isRecess ? holidayColor : themeColorForEventType_(theme,event.eventTypeId,role);
+    const nonSchoolOnly = isRecess || !!(type && type.schoolDayEffect === 'NAO_LETIVO');
+    const fillBackground = isRecess ? fillHolidayBackground : (association ? association.fillBackground : nonSchoolOnly);
+    if(pdfMode&&fillBackground&&eventIntersectsMonth_(event)){
       const from=isIsoDate_(event.startDate)?event.startDate:event.endDate;
       const to=isIsoDate_(event.endDate)?event.endDate:event.startDate;
-      const priority=specificColors.has(String(event.eventTypeId).trim())?3:1;
+      // Uma escolha específica prevalece sobre a paleta, inclusive em sobreposições.
+      const priority=(association?3:1)+(isRecess?1:0);
       enumerateIsoDates_(from<monthStart?monthStart:from,to>monthEnd?monthEnd:to,function(iso){
-        setNonSchoolColor_(iso,color,priority);
+        setDayBackground_(iso,color,priority,nonSchoolOnly);
       });
     }
     if(type && type.schoolPeriod){
@@ -1411,13 +1430,12 @@ function buildPreviewMonth_(year, month, events, school, holidayData, exceptions
     addEventEndpoints_(event,event.title,color);
   });
 
-  const holidayColor = themeColorForVisualRole_(theme, 'ATENCAO');
   const exceptionColor = themeColorForVisualRole_(theme, 'DESTAQUE');
   const holidays = holidayItemsForMonth_(year,month,holidayData);
   holidays.forEach(function(item){
     monthEvents.push({dateLabel:item.date.slice(8,10),sortDate:item.date,title:item.title,color:holidayColor});
     addDayItem_(item.date,{title:item.title,color:holidayColor,showTitle:true,endpoint:'single'});
-    if(pdfMode)setNonSchoolColor_(item.date,holidayColor,2);
+    if(pdfMode&&fillHolidayBackground)setDayBackground_(item.date,holidayColor,recessOverride?4:2,true);
   });
   (exceptions||[]).filter(function(item){return item.date.slice(0,7)===monthKey;}).forEach(function(item){monthEvents.push({dateLabel:item.date.slice(8,10),sortDate:item.date,title:item.description,color:exceptionColor});addDayItem_(item.date,{title:item.description,color:exceptionColor,showTitle:true,endpoint:'single'});});
   monthEvents.sort(function(a,b){return String(a.sortDate||'').localeCompare(String(b.sortDate||''))||a.title.localeCompare(b.title,'pt-BR');});
@@ -1429,9 +1447,9 @@ function buildPreviewMonth_(year, month, events, school, holidayData, exceptions
       startDay:start.getUTCDay(),
       dayCount:end.getUTCDate(),
       total:Number((school.byMonth||{})[monthKey]||0),
-      schoolDays:new Set((school.dates||[]).filter(function(iso){return iso.slice(0,7)===monthKey;})),
+      schoolDays:schoolDays,
       dayItems:dayItems,
-      nonSchoolDays:nonSchoolDays,
+      dayBackgrounds:dayBackgrounds,
       events:monthEvents,
       display:eventCellDisplay
     };

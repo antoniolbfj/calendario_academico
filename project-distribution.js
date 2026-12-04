@@ -510,7 +510,7 @@ function projectImportComparable_(sheetName,row){
   // A ordem e a representação JSON das cores específicas não alteram o Tema.
   // Os IDs já chegam remapeados para o universo local antes desta comparação.
   if(sheetName==='THEMES'&&typeof readThemeEventTypeColors_==='function'){
-    out.event_type_colors_json=readThemeEventTypeColors_(out.event_type_colors_json).map(function(item){return {eventTypeId:String(item.eventTypeId||''),color:String(item.color||'').toLowerCase()};}).sort(function(a,b){return String(a.eventTypeId||'').localeCompare(String(b.eventTypeId||''))||String(a.color||'').localeCompare(String(b.color||''));});
+    out.event_type_colors_json=readThemeEventTypeColors_(out.event_type_colors_json).sort(function(a,b){return a.eventTypeId.localeCompare(b.eventTypeId);});
   }
   return projectDistributionCanonicalJson_(out);
 }
@@ -586,7 +586,13 @@ function projectImportPreviewEventTypeMap_(sourceRows,destinationKind,existingRo
 function projectImportRemapThemeEventTypeColors_(theme,typeMap,allowPlaceholder){
   if(!theme)return null;const clone=Object.assign({},theme),items=typeof readThemeEventTypeColors_==='function'?readThemeEventTypeColors_(clone.event_type_colors_json):[];
   if(!items.length){clone.event_type_colors_json='[]';return clone;}
-  const mapped=items.map(function(item){const oldId=String(item.eventTypeId||''),nextId=String(typeMap&&typeMap[oldId]||'');if(!nextId||(!allowPlaceholder&&nextId.indexOf('__IMPORT_NEW_')===0))throw new Error('IMPORT_THEME_EVENT_TYPE_REFERENCE_INVALID: o Tema recebido referencia um Tipo de Evento que não pôde ser remapeado. Nenhuma alteração foi feita.');return {eventTypeId:nextId,color:String(item.color||'').toLowerCase()};});
+  const mapped=items.map(function(item){
+    const nextId=String(typeMap&&typeMap[item.eventTypeId]||'');
+    if(!nextId||(!allowPlaceholder&&nextId.indexOf('__IMPORT_NEW_')===0)){
+      throw new Error('IMPORT_THEME_EVENT_TYPE_REFERENCE_INVALID: o Tema recebido referencia um Tipo de Evento que não pôde ser remapeado. Nenhuma alteração foi feita.');
+    }
+    return {eventTypeId:nextId,color:item.color,fillBackground:item.fillBackground};
+  });
   clone.event_type_colors_json=JSON.stringify(mapped);return clone;
 }
 // Mantido para compatibilidade de testes/diagnósticos históricos R47. A R48
