@@ -560,6 +560,8 @@
     .theme-event-type-color-row .theme-event-type-fill { grid-column:1/-1; display:flex; align-items:center; gap:8px; width:fit-content; cursor:pointer; }
     .theme-event-type-color-row .theme-event-type-fill input { flex:none; width:16px; height:16px; min-height:0; margin:0; padding:0; accent-color:var(--accent); }
     .theme-event-type-color-row .theme-event-type-fill input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+    .theme-event-type-range { grid-column:1/-1; }
+    .theme-event-type-range select { margin-top:4px; }
     .theme-event-type-colors-empty { padding:10px 12px; border:1px dashed var(--line); border-radius:10px; color:var(--muted); font-size:11px; }
     .theme-event-type-colors-actions { margin-top:8px; display:flex; justify-content:flex-start; }
     .theme-actions { display:flex; gap:8px; flex-wrap:wrap; }
@@ -8089,12 +8091,14 @@ body{font-size:14px}
     function themeEventTypeColorsFromForm_(){
       if(!el.themeEventTypeColorsList)return [];
       return Array.from(el.themeEventTypeColorsList.querySelectorAll('.theme-event-type-color-row')).map(function(row){
-        const select=row.querySelector('select'),input=row.querySelector('input[type=color]');
+        const select=row.querySelector('.theme-event-type-select'),input=row.querySelector('input[type=color]');
         const fillBackground=row.querySelector('input[type=checkbox]');
+        const backgroundRange=row.querySelector('.theme-event-background-range');
         return {
           eventTypeId:String(select&&select.value||''),
           color:String(input&&input.value||'#287a3f').toLowerCase(),
-          fillBackground:!!(fillBackground&&fillBackground.checked)
+          fillBackground:!!(fillBackground&&fillBackground.checked),
+          backgroundRange:backgroundRange&&backgroundRange.value==='FULL_PERIOD'?'FULL_PERIOD':'START_END'
         };
       });
     }
@@ -8104,7 +8108,8 @@ body{font-size:14px}
         return {
           eventTypeId:String(item&&item.eventTypeId||''),
           color:/^#[0-9a-fA-F]{6}$/.test(String(item&&item.color||''))?String(item.color).toLowerCase():'#287a3f',
-          fillBackground:!!(item&&item.fillBackground===true)
+          fillBackground:!!(item&&item.fillBackground===true),
+          backgroundRange:item&&item.backgroundRange==='FULL_PERIOD'?'FULL_PERIOD':'START_END'
         };
       }):[];
       el.themeEventTypeColorsList.replaceChildren();
@@ -8112,7 +8117,7 @@ body{font-size:14px}
       const types=themeEventTypesForColors_(),used=associations.map(function(item){return item.eventTypeId;});
       associations.forEach(function(item,index){
         const row=document.createElement('div');row.className='theme-event-type-color-row';
-        const select=document.createElement('select');select.setAttribute('aria-label','Tipo de evento da associação '+(index+1));
+        const select=document.createElement('select');select.className='theme-event-type-select';select.setAttribute('aria-label','Tipo de evento da associação '+(index+1));
         const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='Escolha um tipo';select.appendChild(placeholder);
         if(item.eventTypeId&&!types.some(function(type){return String(type.id)===item.eventTypeId;})){const stale=document.createElement('option');stale.value=item.eventTypeId;stale.textContent='Tipo indisponível · '+item.eventTypeId;select.appendChild(stale);}
         types.forEach(function(type){const option=document.createElement('option');option.value=String(type.id);option.textContent=String(type.name||type.id)+(type.active===false?' (inativo)':'');option.disabled=used.indexOf(String(type.id))!==-1&&String(type.id)!==item.eventTypeId;select.appendChild(option);});
@@ -8122,11 +8127,18 @@ body{font-size:14px}
         const fillLabel=document.createElement('label');fillLabel.className='theme-event-type-fill';
         const fillBackground=document.createElement('input');fillBackground.type='checkbox';fillBackground.checked=item.fillBackground;
         fillLabel.append(fillBackground,'Colorir o fundo');
+        const rangeLabel=document.createElement('label');rangeLabel.className='theme-event-type-range';rangeLabel.hidden=!item.fillBackground;
+        const backgroundRange=document.createElement('select');backgroundRange.className='theme-event-background-range';
+        backgroundRange.add(new Option('Apenas início e fim','START_END'));
+        backgroundRange.add(new Option('Todo o período','FULL_PERIOD'));
+        backgroundRange.value=item.backgroundRange;
+        rangeLabel.append('Datas com fundo',backgroundRange);
         select.addEventListener('change',function(){renderThemeEventTypeColors_(themeEventTypeColorsFromForm_());renderThemePreview();});
         color.addEventListener('input',renderThemePreview);color.addEventListener('change',renderThemePreview);
-        fillBackground.addEventListener('change',renderThemePreview);
+        fillBackground.addEventListener('change',function(){rangeLabel.hidden=!fillBackground.checked;renderThemePreview();});
+        backgroundRange.addEventListener('change',renderThemePreview);
         remove.addEventListener('click',function(){const next=themeEventTypeColorsFromForm_();next.splice(index,1);renderThemeEventTypeColors_(next);renderThemePreview();});
-        row.append(select,color,remove,fillLabel);el.themeEventTypeColorsList.appendChild(row);
+        row.append(select,color,remove,fillLabel,rangeLabel);el.themeEventTypeColorsList.appendChild(row);
       });
     }
     function addThemeEventTypeColor(){
@@ -8134,7 +8146,7 @@ body{font-size:14px}
       const available=themeEventTypesForColors_().find(function(type){return !used[String(type.id)];});
       if(!available){showModalFeedback(el.themeFeedback,'Todos os tipos disponíveis já possuem uma cor específica neste tema.',true);return;}
       const draft=themeDraftFromForm();
-      associations.push({eventTypeId:String(available.id),color:themeColorForVisualRoleClient(draft,available.visualRole||'PRINCIPAL'),fillBackground:false});
+      associations.push({eventTypeId:String(available.id),color:themeColorForVisualRoleClient(draft,available.visualRole||'PRINCIPAL'),fillBackground:false,backgroundRange:'START_END'});
       renderThemeEventTypeColors_(associations);renderThemePreview();
     }
     function themeDraftFromForm(){return {id:el.themeId.value,version:Number(el.themeVersion.value||0),name:el.themeName.value.trim(),headerText:el.themeHeaderText.value.trim(),footerText:el.themeFooterText.value.trim(),logoUrl:el.themeLogoUrl.value.trim(),pageBg:el.themePageBg.value,surfaceBg:el.themeSurfaceBg.value,textColor:el.themeTextColor.value,mutedColor:el.themeMutedColor.value||'#667069',accentColor:el.themeAccentColor.value,eventColors:[el.themeEventColor1.value,el.themeEventColor2.value,el.themeEventColor3.value,el.themeEventColor4.value,el.themeEventColor5.value,el.themeEventColor6.value],eventTypeColors:themeEventTypeColorsFromForm_(),weekendColor:el.themeCustomWeekendColor.checked?el.themeWeekendColor.value:'',calendarEventDisplay:el.themeCalendarEventDisplay.value,backgroundMode:el.themeBackgroundMode.value,backgroundValue:el.themeBackgroundMode.value==='IMAGE'?el.themeBackgroundValue.value.trim():el.themePageBg.value,monthEventsLayout:el.themeMonthEventsLayout.value,monthsPerPage:Number(el.themeMonthsPerPage.value||4),pageOrientation:el.themePageOrientation.value,showWeeklyTotals:el.themeShowWeeklyTotals.checked,weeklyTotalsPosition:el.themeWeeklyTotalsPosition.value,monthlyTotalPosition:el.themeMonthlyTotalPosition.value,active:true};}
@@ -8221,12 +8233,16 @@ body{font-size:14px}
       const isRecess=function(type){return String(type.code||'').trim().toUpperCase()==='RECESSO';};
       const recessType=sampleTypes.find(isRecess)||(state.calendarEventTypes||[]).find(isRecess)||availableTypes.find(isRecess);
       const recessOverride=recessType&&overrides.get(String(recessType.id));
-      const sampleStyles=sampleTypes.map(function(type){
+      const sampleStyles=sampleTypes.map(function(type,index){
         const shared=type.previewHoliday||isRecess(type);
         const override=type.previewHoliday?recessOverride:overrides.get(String(type.id));
+        const start=index===0?3:8;
         return {
           color:override?override.color:themeColorForVisualRoleClient(t,shared?'ATENCAO':type.visualRole),
-          fillBackground:override?override.fillBackground:shared||type.schoolDayEffect==='NAO_LETIVO'
+          fillBackground:override?override.fillBackground:shared||type.schoolDayEffect==='NAO_LETIVO',
+          backgroundRange:override?override.backgroundRange:'FULL_PERIOD',
+          start:start,
+          end:type.previewHoliday?start:start+2
         };
       });
       const cells = Array.from({ length: 21 }, function(_, i) {
@@ -8234,15 +8250,17 @@ body{font-size:14px}
         let eventMark='';
         let background=weekend?weekendBg:t.surfaceBg;
         let text=t.textColor;
-        if(day===3||day===8){
-          const eventIndex=day===3?0:1;
+        const eventIndex=sampleStyles.findIndex(function(style){return day>=style.start&&day<=style.end;});
+        if(eventIndex!==-1){
           const style=sampleStyles[eventIndex];
-          if(style.fillBackground){
+          const endpoint=day===style.start||day===style.end;
+          const filled=style.fillBackground&&(endpoint||style.backgroundRange==='FULL_PERIOD');
+          if(filled){
             background=style.color;
             text=hexRelativeLuminance(background)>.179?'#000000':'#ffffff';
           }
-          if(display==='NAMES')eventMark='<small class="theme-preview-cell-event" style="color:'+(style.fillBackground?text:style.color)+'">'+escapeHtmlClient(sampleNames[eventIndex])+'</small>';
-          if(display==='DOTS')eventMark='<small class="theme-preview-cell-dots"><i style="background:'+style.color+(style.fillBackground?';outline:1px solid '+text:'')+'"></i></small>';
+          if(endpoint&&display==='NAMES')eventMark='<small class="theme-preview-cell-event" style="color:'+(filled?text:style.color)+'">'+escapeHtmlClient(sampleNames[eventIndex])+'</small>';
+          if(endpoint&&display==='DOTS')eventMark='<small class="theme-preview-cell-dots"><i style="background:'+style.color+(filled?';outline:1px solid '+text:'')+'"></i></small>';
         }
         return '<span style="background:'+background+';color:'+text+'">'+day+eventMark+'</span>';
       }).join('');

@@ -174,7 +174,8 @@ function normalizeThemeEventTypeColors_(value) {
     return {
       eventTypeId: String(item && item.eventTypeId || '').trim(),
       color: String(item && item.color || '').trim().toLowerCase(),
-      fillBackground: !!(item && item.fillBackground === true)
+      fillBackground: !!(item && item.fillBackground === true),
+      backgroundRange: item && item.backgroundRange === 'FULL_PERIOD' ? 'FULL_PERIOD' : 'START_END'
     };
   });
 }
@@ -1412,9 +1413,17 @@ function buildPreviewMonth_(year, month, events, school, holidayData, exceptions
       const to=isIsoDate_(event.endDate)?event.endDate:event.startDate;
       // Uma escolha específica prevalece sobre a paleta, inclusive em sobreposições.
       const priority=(association?3:1)+(isRecess?1:0);
-      enumerateIsoDates_(from<monthStart?monthStart:from,to>monthEnd?monthEnd:to,function(iso){
+      const paint=function(iso){
         setDayBackground_(iso,color,priority,nonSchoolOnly);
-      });
+      };
+      if(association&&association.backgroundRange==='START_END'){
+        // Os limites do mês não substituem as datas reais do evento.
+        if(isIsoDate_(from)&&isIsoDate_(to)&&from<=to){
+          new Set([from,to]).forEach(function(iso){if(iso>=monthStart&&iso<=monthEnd)paint(iso);});
+        }
+      }else{
+        enumerateIsoDates_(from<monthStart?monthStart:from,to>monthEnd?monthEnd:to,paint);
+      }
     }
     if(type && type.schoolPeriod){
       // A descrição persistida é sempre a descrição-base. Todo Tipo que

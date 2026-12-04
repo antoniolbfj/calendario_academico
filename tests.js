@@ -708,8 +708,8 @@ function testThemeEventTypeFillBackground_() {
   const school={dates:['2027-10-05','2027-10-06'],byMonth:{'2027-10':2}};
   const exceptions=[{date:'2027-10-05',description:'Reposição'}];
   const base=Object.assign({},DEFAULT_THEMES[0],{name:'Tema de teste',calendarEventDisplay:'NONE'});
-  function month(theme) {
-    return buildPreviewMonth_(2027,10,events,school,holidays,exceptions,theme,types,true);
+  function month(theme,number=10) {
+    return buildPreviewMonth_(2027,number,events,school,holidays,exceptions,theme,types,true);
   }
   const general=month(base);
   ['2027-10-01','2027-10-03','2027-10-12','2027-10-13'].forEach(function(date){
@@ -721,12 +721,13 @@ function testThemeEventTypeFillBackground_() {
   const legacyRow=themeClientToRow_(legacy);
   const legacyRead=themeRowToClient_(legacyRow);
   assertEquals_(false,legacyRead.eventTypeColors[0].fillBackground,'Uma personalização antiga abre com fundo desligado.');
+  assertEquals_('START_END',legacyRead.eventTypeColors[0].backgroundRange,'Apenas início e fim é o padrão das personalizações anteriores.');
   const unchecked=month(legacyRead);
   assertEquals_(0,Object.keys(unchecked.dayBackgrounds).length,'A personalização desligada mantém os fundos de Recesso e feriados desligados.');
   assertTrue_(unchecked.events.some(function(event){return event.title==='Feriado fixo'&&event.color==='#123456';}),'A lista continua usando a cor específica.');
 
   const draft=Object.assign({},base,{eventTypeColors:[
-    {eventTypeId:recess.id,color:'#123456',fillBackground:true},
+    {eventTypeId:recess.id,color:'#123456',fillBackground:true,backgroundRange:'FULL_PERIOD'},
     {eventTypeId:notice.id,color:'#abcdef',fillBackground:true}
   ]});
   const validated=validateThemePayload_(draft);
@@ -734,6 +735,7 @@ function testThemeEventTypeFillBackground_() {
   const row=themeClientToRow_(validated.theme);
   const reopened=themeRowToClient_(row);
   assertEquals_(true,reopened.eventTypeColors[0].fillBackground,'Salvar e reabrir o tema deve preservar a opção ligada.');
+  assertEquals_('FULL_PERIOD',reopened.eventTypeColors[0].backgroundRange,'Salvar e reabrir o tema deve preservar o intervalo completo.');
   const configured=month(reopened);
   ['2027-10-01','2027-10-03','2027-10-12','2027-10-13'].forEach(function(date){
     assertEquals_('#123456',configured.dayBackgrounds[date].color,'Recesso e feriados usam a mesma cor específica.');
@@ -742,12 +744,29 @@ function testThemeEventTypeFillBackground_() {
   assertEquals_('#abcdef',configured.dayBackgrounds['2027-10-06'].color,'A opção explícita vale para um evento neutro.');
   assertTrue_(configured.schoolDays.has('2027-10-06'),'O fundo do aviso não altera a contagem letiva.');
 
+  const startEndRow=Object.assign({},row,{event_type_colors_json:JSON.stringify([
+    {eventTypeId:recess.id,color:'#123456',fillBackground:true},draft.eventTypeColors[1]
+  ])});
+  const startEndTheme=themeRowToClient_(startEndRow);
+  const september=month(startEndTheme,9),october=month(startEndTheme);
+  assertEquals_('#123456',september.dayBackgrounds['2027-09-29'].color,'Recesso pinta o início real.');
+  assertFalse_(!!september.dayBackgrounds['2027-09-30'],'O último dia do mês não vira um fim artificial.');
+  assertFalse_(!!october.dayBackgrounds['2027-10-01'],'O primeiro dia do mês não vira um início artificial.');
+  assertFalse_(!!october.dayBackgrounds['2027-10-03'],'O interior do intervalo fica sem a cor específica.');
+  assertFalse_(!!october.dayBackgrounds['2027-10-05'],'O fim do recesso respeita a reposição.');
+  assertEquals_('#abcdef',october.dayBackgrounds['2027-10-06'].color,'Evento com uma única data ainda recebe a cor.');
+  assertEquals_('#123456',october.dayBackgrounds['2027-10-12'].color,'Feriado de um dia usa a cor compartilhada.');
+  const withoutReplacement=buildPreviewMonth_(2027,10,events,{dates:[]},holidays,[],startEndTheme,types,true);
+  assertEquals_('#123456',withoutReplacement.dayBackgrounds['2027-10-05'].color,'Recesso pinta o fim real quando não há reposição.');
+
   const imported=projectImportRemapThemeEventTypeColors_(row,{'TYPE-RECESSO':'NOVO-RECESSO','TYPE-AVISO':'NOVO-AVISO'},false);
   const importedTheme=themeRowToClient_(imported);
   assertEquals_('NOVO-RECESSO',importedTheme.eventTypeColors[0].eventTypeId,'A importação deve remapear o tipo.');
   assertEquals_(true,importedTheme.eventTypeColors[0].fillBackground,'A importação deve preservar o preenchimento.');
+  assertEquals_('FULL_PERIOD',importedTheme.eventTypeColors[0].backgroundRange,'A importação deve preservar o intervalo escolhido.');
+  assertFalse_(projectImportComparable_('THEMES',row)===projectImportComparable_('THEMES',startEndRow),'A importação deve distinguir os dois modos de preenchimento.');
   const disabled=Object.assign({},row,{event_type_colors_json:JSON.stringify([
-    {eventTypeId:recess.id,color:'#123456',fillBackground:false},draft.eventTypeColors[1]
+    Object.assign({},draft.eventTypeColors[0],{fillBackground:false}),draft.eventTypeColors[1]
   ])});
   assertFalse_(projectImportComparable_('THEMES',row)===projectImportComparable_('THEMES',disabled),'A importação deve distinguir temas com preenchimentos diferentes.');
 }

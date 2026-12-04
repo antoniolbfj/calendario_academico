@@ -591,7 +591,7 @@ function projectImportRemapThemeEventTypeColors_(theme,typeMap,allowPlaceholder)
     if(!nextId||(!allowPlaceholder&&nextId.indexOf('__IMPORT_NEW_')===0)){
       throw new Error('IMPORT_THEME_EVENT_TYPE_REFERENCE_INVALID: o Tema recebido referencia um Tipo de Evento que não pôde ser remapeado. Nenhuma alteração foi feita.');
     }
-    return {eventTypeId:nextId,color:item.color,fillBackground:item.fillBackground};
+    return Object.assign({},item,{eventTypeId:nextId});
   });
   clone.event_type_colors_json=JSON.stringify(mapped);return clone;
 }
