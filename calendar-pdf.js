@@ -32,15 +32,17 @@ function calendarPdfText_(value,x,y,w,options) {
     (opts.border?'border:0.13mm solid var(--line);':''));
 }
 
-function calendarPdfMonthGrid_(month,x,y,width,gridRowHeight,theme) {
+function calendarPdfMonthGrid_(month,x,y,width,gridRowHeight,theme,summaryLines) {
   const pieces=[];
-  const totalText='Dias letivos: '+month.total;
-  const totalBelow=theme.monthlyTotalPosition==='AFTER_TABLE';
-  pieces.push(calendarPdfText_(month.title,x,y,width,{bold:true,font:11,height:5}));
-  if(!totalBelow)pieces.push(calendarPdfText_(totalText,x,y+5,width));
-  const headY=y+(totalBelow?5:9);
+  const summaryBelow=theme.monthlyTotalPosition==='AFTER_TABLE';
+  const summaryHeight=summaryLines.length*CALENDAR_PDF_DETAIL_STEP_MM;
+  const headY=y+5+(summaryBelow?0:summaryHeight);
+  const summaryY=summaryBelow?headY+7*gridRowHeight:y+5;
+  const summary='<div data-pdf-summary="'+month.key+'">'+
+    calendarPdfDetailBoxes_(summaryLines,x,summaryY,width,theme.pdfInk)+'</div>';
+  const title=calendarPdfText_(month.title,x,y,width,{bold:true,font:11,height:5});
   const dayWidth=width/7;
-  const weekdays=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
+  const weekdays=dayWidth>=7?['Dom','Seg','Ter','Qua','Qui','Sex','Sáb']:['Do','Se','Te','Qa','Qi','Sx','Sá'];
   const weekend=normalizeHexColor_(theme.weekendColor,'#edf0ee');
   const weekendInk=contrastRatio_(theme.pdfInk,weekend)>=4.5?theme.pdfInk:bestTextColorForBg_(weekend);
 
@@ -72,32 +74,65 @@ function calendarPdfMonthGrid_(month,x,y,width,gridRowHeight,theme) {
       }
     }
   }
-  if(totalBelow)pieces.push(calendarPdfText_(totalText,x,headY+7*gridRowHeight,width));
-  return '<section class="pdf-month" data-month="'+month.key+'">'+pieces.join('')+'</section>';
+  const grid='<div data-pdf-grid="'+month.key+'">'+pieces.join('')+'</div>';
+  return '<section class="pdf-month" data-month="'+month.key+'">'+title+
+    (summaryBelow?grid+summary:summary+grid)+'</section>';
 }
 
-function calendarPdfDetailLines_(month, summary, width) {
+function calendarPdfAppendLines_(lines,value,width,options) {
+  const opts=options||{};
+  const inset=opts.date?26:0;
+  calendarPdfWrap_(value,width-inset).forEach(function(line,index){
+    lines.push({text:line,bold:!!opts.bold,inset:inset,date:index===0?opts.date:'',color:index===0?opts.color:''});
+  });
+}
+
+function calendarPdfSummaryLines_(month,summary,width) {
   const lines=[];
-  function add(value,options){
-    const opts=options||{};
-    const inset=opts.date?26:0;
-    calendarPdfWrap_(value,width-inset).forEach(function(line,index){
-      lines.push({text:line,bold:!!opts.bold,inset:inset,date:index===0?opts.date:'',color:index===0?opts.color:''});
-    });
-  }
-  add(month.title+' — Eventos',{bold:true});
-  if(!month.events.length)add('Nenhum evento neste mês.');
-  month.events.forEach(function(event){add(event.title,{date:event.dateLabel||'—',color:event.color});});
-  if(summary.rows.length){
-    add('Dias letivos por dia da semana',{bold:true});
-    const days=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom','Total'];
-    summary.rows.forEach(function(row){
-      add(row.label+'   '+row.values.map(function(value,i){return days[i]+' '+value;}).join(' · '),{bold:row.kind!=='month'});
-    });
-    add(summary.accumulated+' · '+summary.milestone);
-    if(summary.periods.length)add('Dias letivos por período: '+summary.periods.join(' · '));
-  }
+  calendarPdfAppendLines_(lines,'Dias letivos: '+month.total,width,{bold:true});
+  if(!summary.rows.length)return lines;
+  const days=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom','Total'];
+  summary.rows.forEach(function(row){
+    const counts=row.values.map(function(value,i){return days[i]+' '+value;});
+    // O total do mês abre a seção. As demais linhas mantêm seus rótulos e totais.
+    const monthly=row.kind==='month';
+    const values=(monthly?counts.slice(0,7):counts).join(' · ');
+    calendarPdfAppendLines_(lines,(monthly?'':row.label+' · ')+values,width,{bold:!monthly});
+  });
+  calendarPdfAppendLines_(lines,summary.accumulated+' · '+summary.milestone,width);
+  if(summary.periods.length)calendarPdfAppendLines_(lines,'Dias letivos por período: '+summary.periods.join(' · '),width);
   return lines;
+}
+
+function calendarPdfEventSection_(month,width) {
+  const lines=[];
+  if(!month.events.length)calendarPdfAppendLines_(lines,'Nenhum evento neste mês.',width);
+  month.events.forEach(function(event){
+    calendarPdfAppendLines_(lines,event.title,width,{date:event.dateLabel||'—',color:event.color});
+  });
+  return {heading:month.title+' — Eventos',lines:lines};
+}
+
+// Cada coluna começa com o mês correspondente, inclusive quando um título
+// longo continua de uma coluna ou folha anterior.
+function calendarPdfTakeColumn_(sequence,capacity) {
+  const column=[];
+  while(sequence.index<sequence.sections.length&&column.length+2<=capacity){
+    const section=sequence.sections[sequence.index];
+    column.push({text:section.heading+(sequence.offset?' — continuação':''),bold:true});
+    let end=Math.min(sequence.offset+capacity-column.length,section.lines.length);
+    if(end<section.lines.length){
+      let boundary=end;
+      while(boundary>sequence.offset&&section.lines[boundary].inset&&!section.lines[boundary].date)boundary--;
+      if(boundary>sequence.offset)end=boundary;
+    }
+    column.push(...section.lines.slice(sequence.offset,end));
+    sequence.offset=end;
+    if(sequence.offset<section.lines.length)break;
+    sequence.index++;
+    sequence.offset=0;
+  }
+  return column;
 }
 
 function calendarPdfDetailBoxes_(lines,x,y,w,ink) {
@@ -123,9 +158,6 @@ function composeCalendarPdf_(calendar,theme,immutable,months,school,eventTypes,p
   const accent=normalizeHexColor_(theme.accentColor,ink);
   const gridTheme=Object.assign({},theme,{pdfSurface:surface,pdfInk:ink});
   const top=20, bottom=height-8, gap=3;
-  const rowHeight=Math.min(size<=2?6:5.2,Math.floor(((bottom-top-gap*(rows-1))/rows-9)*10/7)/10);
-  if(rowHeight<4.1)throw new Error('Espaço insuficiente para a grade mensal do PDF.');
-  const gridHeight=9+7*rowHeight;
   const pages=[];
   let continuations=0;
 
@@ -135,54 +167,72 @@ function composeCalendarPdf_(calendar,theme,immutable,months,school,eventTypes,p
   function page_(body,kind){
     pages.push({body:body,kind:kind});
   }
-  function detailPages_(sections){
+  function detailPages_(sequence,columnCount,columnWidth){
     const capacity=Math.floor((bottom-top)/CALENDAR_PDF_DETAIL_STEP_MM);
-    let pending=[];
-    function flush_(){
-      if(!pending.length)return;
+    while(sequence.index<sequence.sections.length){
       throwIfOperationCancelled_(progressToken);
-      page_(calendarPdfDetailBoxes_(pending,0,top,width,ink),'continuation');
-      continuations++;
-      pending=[];
-    }
-    sections.forEach(function(section){
-      let offset=0;
-      while(offset<section.lines.length){
-        if(pending.length+2>capacity)flush_();
-        pending.push({text:section.heading+(offset?' — continuação':''),bold:true});
-        const count=Math.min(capacity-pending.length,section.lines.length-offset);
-        pending=pending.concat(section.lines.slice(offset,offset+count));
-        offset+=count;
-        if(offset<section.lines.length)flush_();
+      const columns=[];
+      for(let i=0;i<columnCount;i++){
+        const lines=calendarPdfTakeColumn_(sequence,capacity);
+        columns.push(calendarPdfDetailBoxes_(lines,i*(columnWidth+gap),top,columnWidth,ink));
       }
-    });
-    flush_();
+      page_(columns.join(''),'continuation');
+      continuations++;
+    }
   }
 
   for(let index=0;index<months.length;index+=size){
     throwIfOperationCancelled_(progressToken);
     const group=months.slice(index,index+size);
-    const side=size===1&&theme.monthEventsLayout==='SIDE_BY_SIDE';
-    const gridWidth=side?width*.56:width;
+    const side=theme.monthEventsLayout==='SIDE_BY_SIDE';
+    const gridWidth=side?width*.58:width;
     const tileWidth=(gridWidth-gap*(cols-1))/cols;
-    const detailX=side?gridWidth+gap:0;
-    const detailWidth=width-detailX;
-    const detailY=side?top:top+Math.ceil(group.length/cols)*(gridHeight+gap);
     const summaries=group.map(function(month){
       const summary={rows:[]};
       schoolDayFootnoteHtml_(school,[month.key],eventTypes,summary);
-      return summary;
+      return calendarPdfSummaryLines_(month,summary,tileWidth);
     });
-    const inline=group.map(function(month,i){return calendarPdfDetailLines_(month,summaries[i],detailWidth);});
-    const lines=inline.reduce(function(all,items){return all.concat(items);},[]);
-    const fits=detailY+lines.length*CALENDAR_PDF_DETAIL_STEP_MM<=bottom;
+    const maxTileHeight=(bottom-top-gap*(rows-1))/rows;
+    const largestSummary=Math.max(...summaries.map(function(lines){return lines.length;}));
+    const gridRowHeight=Math.max(4.1,Math.min(size<=2?6:5.2,
+      Math.floor((maxTileHeight-5-largestSummary*CALENDAR_PDF_DETAIL_STEP_MM)*10/7)/10));
+    const gridHeight=5+7*gridRowHeight;
+    const maxSummary=Math.floor((maxTileHeight-gridHeight)/CALENDAR_PDF_DETAIL_STEP_MM);
+    const overflow=[];
+    let gridBottom=top;
+    let bandHeight=0;
     const grids=group.map(function(month,i){
-      return calendarPdfMonthGrid_(month,(i%cols)*(tileWidth+gap),top+Math.floor(i/cols)*(gridHeight+gap),tileWidth,rowHeight,gridTheme);
+      const lines=summaries[i].slice(0,maxSummary);
+      if(lines.length<summaries[i].length){
+        overflow.push({heading:month.title+' — Dias letivos (continuação)',lines:summaries[i].slice(lines.length)});
+      }
+      const html=calendarPdfMonthGrid_(month,(i%cols)*(tileWidth+gap),gridBottom,tileWidth,gridRowHeight,gridTheme,lines);
+      bandHeight=Math.max(bandHeight,gridHeight+lines.length*CALENDAR_PDF_DETAIL_STEP_MM);
+      if(i%cols===cols-1||i===group.length-1){
+        gridBottom+=bandHeight+gap;
+        bandHeight=0;
+      }
+      return html;
     }).join('');
-    page_(grids+(fits?calendarPdfDetailBoxes_(lines,detailX,detailY,detailWidth,ink):''),'calendar');
-    if(!fits)detailPages_(group.map(function(month,i){
-      return {heading:month.title+' — Eventos e dias letivos',lines:calendarPdfDetailLines_(month,summaries[i],width).slice(1)};
-    }));
+
+    const columnCount=side?1:2;
+    const detailWidth=side?width-gridWidth-gap:(width-gap)/2;
+    const detailY=side?top:gridBottom;
+    const detailX=side?gridWidth+gap:0;
+    const capacity=Math.max(0,Math.floor((bottom-detailY)/CALENDAR_PDF_DETAIL_STEP_MM));
+    const sections=group.map(function(month){return calendarPdfEventSection_(month,detailWidth);});
+    const sequence={sections:sections,index:0,offset:0};
+    const combinedLength=sections.reduce(function(total,section){return total+section.lines.length+1;},0);
+    const columnHeight=side?capacity:Math.min(capacity,Math.max(2,Math.ceil((combinedLength+1)/2)));
+    const events=[];
+    for(let i=0;i<columnCount;i++){
+      const lines=calendarPdfTakeColumn_(sequence,columnHeight);
+      if(lines.length)events.push('<section data-pdf-event-column="'+(i+1)+'">'+
+        calendarPdfDetailBoxes_(lines,detailX+i*(detailWidth+gap),detailY,detailWidth,ink)+'</section>');
+    }
+    page_(grids+events.join(''),'calendar');
+    detailPages_({sections:overflow,index:0,offset:0},1,width);
+    detailPages_(sequence,2,(width-gap)/2);
   }
 
   const notes=[];
@@ -198,7 +248,7 @@ function composeCalendarPdf_(calendar,theme,immutable,months,school,eventTypes,p
   if(footerLines.length>1)notes.push.apply(notes,footerDetails);
   if(notes.length){
     const noteLines=calendarPdfWrap_(notes.join('\n'),width).map(function(line){return {text:line};});
-    detailPages_([{heading:'Informações do documento',lines:noteLines}]);
+    detailPages_({sections:[{heading:'Informações do documento',lines:noteLines}],index:0,offset:0},1,width);
   }
 
   const stylesheet='@page{size:A4 '+profile.orientation+';margin:'+profile.marginMm+'mm}'+
