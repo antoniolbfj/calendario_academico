@@ -135,6 +135,7 @@ function getSystemTests_() {
     testPv23DensePrintFidelityContract_,
     testPv24PrintOverflowSplitContract_,
     testPv24PrintOnlySplitAndTooltipContract_,
+    testCalendarPdfPhysicalComposition_,
     testPv25HolidayOccurrenceLastAuthorizedWriteWins_,
     testPv25HolidayChecklistFreshOccurrenceContract_,
     testPv25EventDrawerCompletionContract_,
@@ -2382,7 +2383,7 @@ function testBeta2UiContract_() {
   assertTrue_(html.indexOf('id="generateThemeBtn"') !== -1 && html.indexOf('id="themePreview"') !== -1, 'Temas devem possuir geração assistida e prévia WYSIWYG.');
   assertTrue_(html.indexOf('id="duplicateThemeBtn"') !== -1, 'Tema deve poder ser duplicado.');
   assertTrue_(html.indexOf('id="livePreviewBtn"') !== -1 && html.indexOf('function openLivePreview()') !== -1, 'Live Preview deve estar sempre acessível na mesa.');
-  assertTrue_(html.indexOf('Gerar PDF') !== -1, 'A Prévia deve oferecer saída em PDF.');
+  assertTrue_(html.indexOf('Baixar PDF') !== -1, 'A Prévia deve oferecer saída em PDF.');
 }
 
 function testBeta3UiContract_() {
@@ -2600,9 +2601,10 @@ function testPreviewYearsFollowSchoolDayRecords_() {
         status=versionStatus;
         ['SCREEN','PDF'].forEach(function(mode){
           const html=buildLivePreviewHtml_('PREVIEW-YEARS',theme.id,mode);
-          const calendarMonths=(html.match(/<article class="month\b[\s\S]*?<\/article>/g)||[]).filter(function(month){return month.indexOf('<table>')!==-1;});
-          const headings=calendarMonths.map(function(month){return month.match(/<h2>[^<]+ \d{4}<\/h2>/)[0];});
-          const years=headings.map(function(heading){return Number(heading.match(/(\d{4})<\/h2>/)[1]);}).filter(function(year,i,all){return all.indexOf(year)===i;});
+          const headings=mode==='PDF'?Array.from(html.matchAll(/data-month="(\d{4})-\d{2}"/g)):
+            Array.from(html.matchAll(/<article class="month\b[^>]*data-school-month="(\d{4})-\d{2}"/g));
+          const monthsByYear=headings.reduce(function(counts,heading){const year=heading[1];counts[year]=(counts[year]||0)+1;return counts;},{});
+          const years=Object.keys(monthsByYear).sort();
           const context=scenario.name+' / '+versionStatus+' / '+mode;
           assertEquals_(scenario.years.join(','),years.join(','),'Anos incorretos: '+context);
           assertEquals_(scenario.years.length*12,headings.length,'Deve gerar os 12 meses de cada ano selecionado: '+context);
@@ -3098,7 +3100,7 @@ function testBeta5Bg9ProcessingReleaseContract_() {
   assertTrue_(previewStart !== -1 && previewEnd > previewStart, 'Fluxo de Prévia/PDF deve estar presente.');
   const previewFlow = html.slice(previewStart, previewEnd);
   assertTrue_(previewFlow.indexOf('setSaving(false)') !== -1, 'Prévia deve encerrar explicitamente a proteção global quando a chamada remota termina.');
-  assertTrue_(previewFlow.indexOf('finally {\n                previewActions.forEach(function(btn){btn.disabled=false;});') !== -1, 'Geração do PDF deve sempre reabilitar os botões da janela de prévia, mesmo se o download falhar no cliente.');
+  assertTrue_(previewFlow.indexOf('if(!finish())return;')!==-1&&previewFlow.indexOf('if(finish())setPreviewWindowProgress')!==-1,'Sucesso e falha do PDF devem liberar a mesa.');
 }
 
 function testBeta5Bg10GlobalUnlockContract_() {
@@ -3148,15 +3150,10 @@ function testBeta5Bg10PostProcessingOrderContract_() {
   const previewEnd = html.indexOf('function setApplicationInteractionBlocked(active)', previewStart);
   assertTrue_(previewStart !== -1 && previewEnd > previewStart, 'Fluxo de Prévia/PDF deve estar presente.');
   const preview = html.slice(previewStart, previewEnd);
-  const previewSuccess = preview.indexOf('.withSuccessHandler(function(html)');
-  const previewUnlock = preview.indexOf('setSaving(false)', previewSuccess);
-  const previewRender = preview.indexOf('previewWindow.document.open()', previewSuccess);
-  assertTrue_(previewUnlock > previewSuccess && previewRender > previewUnlock, 'Prévia deve liberar a mesa principal antes de renderizar a janela recebida.');
-
-  const pdfSuccess = preview.indexOf('.withSuccessHandler(function(result)', previewSuccess);
-  const pdfUnlock = preview.indexOf('setSaving(false)', pdfSuccess);
-  const pdfDecode = preview.indexOf('atob(result.base64)', pdfSuccess);
-  assertTrue_(pdfUnlock > pdfSuccess && pdfDecode > pdfUnlock, 'PDF deve liberar a mesa principal quando o servidor termina, antes do processamento local do arquivo.');
+  const release = preview.indexOf('setSaving(false)',preview.indexOf('function finish()'));
+  const result = preview.indexOf('if(!finish())return;');
+  const decode = preview.indexOf('atob(result.base64)',result);
+  assertTrue_(release!==-1&&result>release&&decode>result,'PDF deve liberar a mesa antes de decodificar e exibir o arquivo.');
 
   const eventTypeStart = html.indexOf('function submitEventType(event)');
   const eventTypeEnd = html.indexOf('function confirmDeleteEventType()', eventTypeStart);
@@ -4206,7 +4203,6 @@ function testR7PreviewPdfAbandonLifecycleContract_() {
   assertTrue_(html.indexOf("document.addEventListener('visibilitychange'")!==-1,'Ao voltar à aba, a mesa deve reconciliar o ciclo de operação.');
   assertTrue_(html.indexOf('function startOperationWatchdog_')!==-1,'Operações canceláveis precisam de watchdog independente do polling da janela.');
   assertTrue_(html.indexOf("forceReleaseStaleOperation_('A operação ativa perdeu seu contexto.')")!==-1,'Estado impossível deve liberar a interface em vez de permanecer inert.');
-  assertTrue_(html.indexOf("{kind:'PREVIEW',windowRef:previewWindow,cancelOnWindowClose:true}")!==-1,'Abertura da Prévia deve registrar sua janela no ciclo da operação.');
   assertTrue_(html.indexOf("{kind:'PREVIEW_PDF',windowRef:previewWindow,cancelOnWindowClose:true}")!==-1,'PDF iniciado na Prévia deve herdar o vínculo com a janela e cancelar ao abandoná-la.');
   assertTrue_(html.indexOf("const savingMessage=(message===undefined||message===null)?'Processando…':String(message);")!==-1,'Mensagem vazia da Prévia deve permanecer vazia para não reabrir feedback global sobre a mesa.');
   assertTrue_(html.indexOf('clearOperationLifecycleTimers_();')!==-1 && html.indexOf('state.activeOperationMeta=null;')!==-1,'Desbloqueio deve limpar timers e metadados de ciclo de vida centralmente.');
@@ -4394,17 +4390,38 @@ function testPv24PrintOverflowSplitContract_() {
 }
 
 function testPv24PrintOnlySplitAndTooltipContract_() {
-  const backend=String(buildLivePreviewHtml_)+String(buildPrintPages_)+String(generateLivePreviewPdf)+String(getLivePreviewHtml);
-  assertTrue_(backend.indexOf("'SCREEN'")!==-1,'Prévia em tela deve continuar usando modo SCREEN.');
-  assertTrue_(backend.indexOf("'PDF'")!==-1,'Gerador PDF deve materializar explicitamente o documento de impressão.');
-  assertTrue_(String(buildPrintPages_).indexOf("'calendar-only'")!==-1 && String(buildPrintPages_).indexOf("'events-only'")!==-1,'Overflow deve gerar páginas consecutivas grade → eventos.');
-  const css=previewCss_({pageBg:'#fff',surfaceBg:'#fff',textColor:'#111',mutedColor:'#555',accentColor:'#287a3f',monthsPerPage:6,monthEventsLayout:'SIDE_BY_SIDE'},previewPrintProfile_({monthsPerPage:6,monthEventsLayout:'SIDE_BY_SIDE'},[]));
-  assertTrue_(String(buildLivePreviewHtml_).indexOf('data-render-source="print-pages"')!==-1,'Prévia visual deve usar as mesmas páginas físicas geradas para impressão/PDF.');
-  assertFalse_(String(buildLivePreviewHtml_).indexOf('screenPages')!==-1,'Não deve existir composição paralela screenPages capaz de divergir do Tema/PDF.');
-  assertTrue_(css.indexOf('#previewContextFeedback{display:none!important}')!==-1,'Barra contextual da Prévia não deve ser impressa.');
   const html=HtmlService.createHtmlOutputFromFile('index').getContent();
-  assertTrue_(html.indexOf('class="field-tooltip"')!==-1,'Configuração de meses por página deve possuir tooltip explicativo.');
-  assertTrue_(html.indexOf('agrupará primeiro os eventos da mesma data')!==-1 && html.indexOf('criar páginas adicionais')!==-1,'Tooltip deve explicar a ordem adaptativa do PDF sem alterar monthsPerPage silenciosamente.');
+  const flow=StringFromHtmlFunction_(html,'function openLivePreview()','function clearOperationLifecycleTimers_');
+  assertTrue_(flow.indexOf('.generateLivePreviewPdf(')!==-1,'A prévia oficial deve solicitar o PDF.');
+  assertTrue_(flow.indexOf('frame.src=url')!==-1&&flow.indexOf('download.href=url')!==-1,'Prévia e download devem apontar para o mesmo arquivo.');
+  assertTrue_(html.indexOf('A proporção define quantas grades mensais aparecem por folha.')!==-1,'O tema deve explicar o que a proporção controla.');
+  assertTrue_(html.indexOf('criar páginas adicionais para os eventos e o resumo dos dias letivos')!==-1,'O tema deve informar a continuação dos detalhes.');
+}
+
+function testCalendarPdfPhysicalComposition_() {
+  const months=[];
+  for(let i=1;i<=12;i++){
+    const key='2027-'+pad2_(i);
+    months.push({key:key,title:key,startDay:6,dayCount:31,total:22,display:'DOTS',schoolDays:new Set(),dayItems:{},
+      events:Array.from({length:80},function(_,j){return {dateLabel:'01',title:'Evento '+key+' / '+j,color:'#176b87'};})});
+  }
+  const title={title:'Calendário de teste',versionNumber:1,publicationNote:'Publicação de teste'};
+  [1,2,4,6,12].forEach(function(size){
+    ['PORTRAIT','LANDSCAPE'].forEach(function(orientation){
+      const theme=Object.assign({},DEFAULT_THEMES[0],{monthsPerPage:size,pageOrientation:orientation,logoUrl:''});
+      const document=composeCalendarPdf_(title,theme,true,months,{dates:[]},[]);
+      assertEquals_(12/size,(document.html.match(/data-page-kind="calendar"/g)||[]).length,'A proporção deve definir a quantidade de folhas de grades.');
+      assertEquals_(12,(document.html.match(/data-month="2027-/g)||[]).length,'As 12 grades devem aparecer uma vez.');
+      assertTrue_(document.adaptation.additionalPages,'Listas densas devem gerar continuação.');
+      assertTrue_(document.html.indexOf('Evento 2027-12 / 79')!==-1,'A última linha do último mês deve constar na emissão.');
+      assertTrue_(document.html.indexOf('font-size:9pt')!==-1,'Detalhes devem usar a fonte física de 9 pt.');
+    });
+  });
+  const planned={pageCount:1,pageWidthMm:297,pageHeightMm:210};
+  const page='%PDF-1.4\n<< /Type /Page /MediaBox [0 0 841.9 595.3] >>\n%%EOF';
+  assertTrue_(calendarPdfMatchesPlan_(page,planned),'Página com medidas A4 em paisagem deve ser aceita.');
+  assertFalse_(calendarPdfMatchesPlan_(page,Object.assign({},planned,{pageCount:2})),'Divergência de páginas deve impedir a entrega.');
+  assertFalse_(calendarPdfMatchesPlan_(page,Object.assign({},planned,{pageWidthMm:210,pageHeightMm:297})),'Divergência de orientação deve impedir a entrega.');
 }
 
 

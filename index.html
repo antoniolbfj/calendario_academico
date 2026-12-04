@@ -2393,7 +2393,7 @@ body{font-size:14px}
                     <div class="field"><label for="themeBackgroundMode">Plano de fundo</label><select id="themeBackgroundMode"><option value="SOLID">Cor sólida</option><option value="IMAGE">Imagem / padrão</option></select><div class="field-hint">Na opção Cor sólida, a cor “Fundo” é usada automaticamente.</div></div>
                     <div class="field" id="themeBackgroundImageField" hidden><label for="themeBackgroundValue">Imagem de fundo</label><input id="themeBackgroundValue" type="url" placeholder="Cole o link da imagem"><div class="field-hint">Use um endereço http:// ou https:// acessível no navegador.</div></div>
                     <div class="field"><label for="themeMonthEventsLayout">Mês e lista de eventos</label><select id="themeMonthEventsLayout"><option value="SIDE_BY_SIDE">Lado a lado</option><option value="STACKED">Um abaixo do outro</option></select></div>
-                    <div class="field"><label for="themeMonthsPerPage">Meses por página <span class="field-tooltip" tabindex="0" role="note" aria-label="O PDF respeita primeiro a composição escolhida. Se o conteúdo não couber, agrupará primeiro os eventos da mesma data; depois poderá separar calendários e eventos, distribuir a lista em colunas e criar páginas adicionais, sempre sem cortar ou omitir conteúdo. Qualquer adaptação será informada ao usuário." title="O PDF preserva a composição escolhida sempre que ela couber e informa qualquer adaptação necessária para exibir todo o conteúdo." data-tooltip="O PDF respeita primeiro a composição escolhida. Se o conteúdo não couber, agrupará primeiro os eventos da mesma data; depois poderá separar calendários e eventos, distribuir a lista em colunas e criar páginas adicionais, sempre sem cortar ou omitir conteúdo. Qualquer adaptação será informada ao usuário.">?</span></label><select id="themeMonthsPerPage"><option value="1">1 mês</option><option value="2">2 meses</option><option value="4">4 meses</option><option value="6">6 meses</option><option value="12">12 meses</option></select></div>
+                    <div class="field"><label for="themeMonthsPerPage">Meses por página <span class="field-tooltip" tabindex="0" role="note" aria-label="A proporção define quantas grades mensais aparecem por folha. O sistema pode criar páginas adicionais para os eventos e o resumo dos dias letivos." title="O PDF preserva a composição escolhida sempre que ela couber e informa qualquer adaptação necessária para exibir todo o conteúdo." data-tooltip="A proporção define quantas grades mensais aparecem por folha. O sistema pode criar páginas adicionais para os eventos e o resumo dos dias letivos.">?</span></label><select id="themeMonthsPerPage"><option value="1">1 mês</option><option value="2">2 meses</option><option value="4">4 meses</option><option value="6">6 meses</option><option value="12">12 meses</option></select></div>
                     <div class="field"><label for="themePageOrientation">Orientação da página</label><select id="themePageOrientation"><option value="PORTRAIT">Retrato</option><option value="LANDSCAPE">Paisagem</option></select><div class="field-hint">A Prévia, a impressão e o PDF respeitam esta orientação. O sistema não a altera automaticamente para acomodar eventos.</div></div>
                     <div class="field"><label for="themeCalendarEventDisplay">Eventos nas células do calendário</label><select id="themeCalendarEventDisplay"><option value="NAMES">Mostrar nomes</option><option value="DOTS">Mostrar pontos coloridos</option><option value="NONE">Não mostrar nada</option></select><div class="field-hint">A lista completa de eventos da Prévia e do PDF permanece disponível; esta escolha controla somente as células de cada dia.</div></div>
                     <div class="field"><label><input id="themeShowWeeklyTotals" type="checkbox" checked> Mostrar contagem semanal de dias letivos</label></div>
@@ -3823,7 +3823,7 @@ body{font-size:14px}
           const adaptation=result.adaptation&&result.adaptation.applied&&result.adaptation.message?(' '+result.adaptation.message):'';
           showFeedback('PDF gerado com sucesso. O download foi iniciado no navegador.'+adaptation,false,'success');
         }catch(error){
-          showFeedback('O PDF foi gerado no servidor, mas o navegador não conseguiu preparar o download. Tente novamente ou utilize a Prévia para imprimir em PDF.',true);
+          showFeedback('O PDF foi gerado no servidor, mas o navegador não conseguiu preparar o download. Tente novamente ou abra o PDF pela prévia do calendário.',true);
         }
       }).withFailureHandler(function(error){
         if(!operationIsActive(token))return;
@@ -8357,114 +8357,73 @@ body{font-size:14px}
       } catch (error) {}
     }
     function openLivePreview(){
-      if(state.saving)return;
+      if(state.saving||!state.calendarRecord)return;
       const previewWindow=window.open('','_blank');
       if(!previewWindow){showFeedback('O navegador bloqueou a nova janela da prévia. Libere pop-ups para este site.',true);return;}
-      setPreviewWindowProgress(previewWindow,1,4,'Abrindo a janela de visualização e solicitando os dados ao servidor.',null);
+      setPreviewWindowProgress(previewWindow,1,4,'Preparando o PDF do calendário.',0);
       hideFeedback();
-      const previewToken=beginCancelableOperation('',createOperationProgressToken(),{kind:'PREVIEW',windowRef:previewWindow,cancelOnWindowClose:true});
-      installPreviewAbandonSignal_(previewWindow,previewToken);
-      watchPreviewCancellation_(previewWindow,previewToken);
-      authenticatedRun().withSuccessHandler(function(html){
-        if(!operationIsActive(previewToken))return;
-        // O servidor terminou de preparar a prévia. A montagem da nova janela
-        // não deve manter a mesa principal sob proteção global.
-        setSaving(false);
+      const token=beginCancelableOperation('',createOperationProgressToken(),{kind:'PREVIEW_PDF',windowRef:previewWindow,cancelOnWindowClose:true});
+      installPreviewAbandonSignal_(previewWindow,token);
+      watchPreviewCancellation_(previewWindow,token);
+      function pollPdfProgress(){
+        if(!operationIsActive(token)||previewWindow.closed)return;
+        authenticatedRun().withSuccessHandler(function(result){
+          if(!operationIsActive(token)||previewWindow.closed)return;
+          const progress=result&&result.progress;
+          if(progress)setPreviewWindowProgress(previewWindow,progress.step,progress.total,progress.label,progress.percent);
+          if(!progress||!progress.done)window.setTimeout(pollPdfProgress,900);
+        }).withFailureHandler(function(){
+          if(operationIsActive(token))window.setTimeout(pollPdfProgress,1400);
+        }).getOperationProgress(token);
+      }
+      window.setTimeout(pollPdfProgress,250);
+      function finish(){
+        if(!operationIsActive(token))return false;
         if(state.previewCloseWatch){window.clearInterval(state.previewCloseWatch);state.previewCloseWatch=0;}
         state.activePreviewWindow=null;
-        try {
-          if(!previewWindow||previewWindow.closed){return;}
-          setPreviewWindowProgress(previewWindow,3,4,'Dados recebidos. Aplicando o tema e montando as páginas no navegador.',null);
-          previewWindow.__calendarReplacingDocument=true;
-          previewWindow.document.open();previewWindow.document.write(html);previewWindow.document.close();
-          previewWindow.__calendarReplacingDocument=false;
-          const adaptationNode=previewWindow.document.getElementById('pdfAdaptationNotice');
-          const adaptationMessage=adaptationNode&&adaptationNode.dataset.applied==='true'?String(adaptationNode.dataset.message||''):'';
-          const bar=previewWindow.document.createElement('div');bar.id='previewContextFeedback';bar.setAttribute('role','status');bar.setAttribute('aria-live','polite');bar.style.cssText='position:sticky;top:0;z-index:9999;padding:10px 14px;background:#fff;color:#111;border-bottom:1px solid #ccc;display:grid;grid-template-columns:1fr auto auto auto;align-items:center;gap:8px;font-family:Arial,sans-serif;box-shadow:0 6px 20px #0001';
-          const status=previewWindow.document.createElement('span');status.textContent=adaptationMessage?'Etapa 4 de 4 — Prévia pronta (100%). PDF/Impressão: '+adaptationMessage:'Etapa 4 de 4 — Prévia pronta (100%).';status.style.cssText='font-size:12px;color:#56616a';
-          const closeBtn=previewWindow.document.createElement('button');closeBtn.textContent='Fechar';closeBtn.style.cssText='padding:8px 12px;cursor:pointer';closeBtn.addEventListener('click',function(){previewWindow.close();});
-          const printBtn=previewWindow.document.createElement('button');printBtn.textContent=adaptationMessage?'Imprimir (com ajuste)':'Imprimir';printBtn.style.cssText='padding:8px 12px;cursor:pointer';printBtn.addEventListener('click',function(){if(adaptationMessage)status.textContent='PDF/Impressão: '+adaptationMessage;previewWindow.print();});
-          const pdfBtn=previewWindow.document.createElement('button');pdfBtn.textContent=adaptationMessage?'Gerar PDF (com ajuste)':'Gerar PDF';pdfBtn.style.cssText='padding:8px 12px;cursor:pointer';
-          const previewActions=[closeBtn,printBtn,pdfBtn];
-          pdfBtn.addEventListener('click',function(){
-            if(state.saving)return;
-            const pdfToken=beginCancelableOperation('',createOperationProgressToken(),{kind:'PREVIEW_PDF',windowRef:previewWindow,cancelOnWindowClose:true});
-            installPreviewAbandonSignal_(previewWindow,pdfToken);
-            watchPreviewCancellation_(previewWindow,pdfToken);
-            previewActions.forEach(function(btn){btn.disabled=true;});
-            const pdfProgressWrap=previewWindow.document.getElementById('previewPdfProgress');
-            const pdfProgressBar=previewWindow.document.getElementById('previewPdfProgressBar');
-            const pdfProgressMeta=previewWindow.document.getElementById('previewPdfProgressMeta');
-            if(pdfProgressWrap)pdfProgressWrap.hidden=false;
-            if(pdfProgressBar){pdfProgressBar.style.width='34%';pdfProgressBar.style.animation='previewPdfIndeterminate 1.1s ease-in-out infinite';}
-            if(pdfProgressMeta)pdfProgressMeta.textContent='Em andamento';
-            status.textContent='PDF — preparando a primeira etapa no servidor…';
-            let pdfProgressPolling=true;
-            const pollPdfProgress=function(){
-              if(!pdfProgressPolling||!operationIsActive(pdfToken)||!previewWindow||previewWindow.closed)return;
-              authenticatedRun().withSuccessHandler(function(progressResult){
-                if(!pdfProgressPolling||!operationIsActive(pdfToken)||!previewWindow||previewWindow.closed)return;
-                const progress=progressResult&&progressResult.progress;
-                if(progress){
-                  const pct=Math.max(0,Math.min(100,Number(progress.percent||0)));
-                  if(pdfProgressBar){pdfProgressBar.style.animation='none';pdfProgressBar.style.width=pct+'%';}
-                  if(pdfProgressMeta)pdfProgressMeta.textContent=pct+'%';
-                  status.textContent='PDF — '+String(progress.label||'Processando o arquivo…')+' · '+pct+'%';
-                  if(progress.done)return;
-                }
-                window.setTimeout(pollPdfProgress,900);
-              }).withFailureHandler(function(){
-                if(pdfProgressPolling&&operationIsActive(pdfToken))window.setTimeout(pollPdfProgress,1400);
-              }).getOperationProgress(pdfToken);
-            };
-            window.setTimeout(pollPdfProgress,250);
-            authenticatedRun().withSuccessHandler(function(result){
-              if(!operationIsActive(pdfToken))return;
-              pdfProgressPolling=false;
-              // O arquivo já foi gerado no servidor; a mesa principal pode voltar
-              // a responder enquanto finalizamos o download local na prévia.
-              setSaving(false);
-              if(state.previewCloseWatch){window.clearInterval(state.previewCloseWatch);state.previewCloseWatch=0;}
-              state.activePreviewWindow=null;
-              try {
-                if(!result.ok){if(pdfProgressBar)pdfProgressBar.style.animation='none';if(pdfProgressMeta)pdfProgressMeta.textContent='Interrompido';status.textContent=result.message||'Não foi possível gerar o PDF. Use Imprimir → Salvar como PDF.';return;}
-                if(pdfProgressBar){pdfProgressBar.style.animation='none';pdfProgressBar.style.width='100%';}
-                if(pdfProgressMeta)pdfProgressMeta.textContent='100%';
-                status.textContent='PDF — geração concluída no servidor. Preparando o download no navegador…';
-                const binary=atob(result.base64), bytes=new Uint8Array(binary.length);
-                for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
-                const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
-                const a=document.createElement('a');a.href=url;a.download=result.fileName||'calendario.pdf';document.body.appendChild(a);a.click();a.remove();
-                setTimeout(function(){URL.revokeObjectURL(url);},3000);
-                const serverAdaptation=result.adaptation&&result.adaptation.applied?String(result.adaptation.message||''):'';
-                status.textContent='PDF pronto · 100%.'+(serverAdaptation?' '+serverAdaptation:'');
-              } catch (error) {
-                if(pdfProgressBar)pdfProgressBar.style.animation='none';if(pdfProgressMeta)pdfProgressMeta.textContent='Falha';status.textContent=error&&error.message?error.message:'O PDF foi gerado, mas ocorreu uma falha ao preparar o download. Use Imprimir → Salvar como PDF.';
-              } finally {
-                previewActions.forEach(function(btn){btn.disabled=false;});
-              }
-            }).withFailureHandler(function(error){
-              if(!operationIsActive(pdfToken))return;
-              pdfProgressPolling=false;
-              setSaving(false);
-              if(state.previewCloseWatch){window.clearInterval(state.previewCloseWatch);state.previewCloseWatch=0;}
-              state.activePreviewWindow=null;
-              previewActions.forEach(function(btn){btn.disabled=false;});
-              if(pdfProgressBar)pdfProgressBar.style.animation='none';if(pdfProgressMeta)pdfProgressMeta.textContent='Interrompido';
-              status.textContent=error&&error.message?error.message:'Falha ao gerar PDF. Use Imprimir → Salvar como PDF.';
-            }).generateLivePreviewPdf(state.calendarRecord.id,state.appliedThemeId,pdfToken);
-          });
-          const pdfProgress=previewWindow.document.createElement('div');pdfProgress.id='previewPdfProgress';pdfProgress.hidden=true;pdfProgress.style.cssText='grid-column:1/-1;display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px;margin-top:2px';
-          const pdfTrack=previewWindow.document.createElement('div');pdfTrack.style.cssText='height:6px;background:#edf0ee;border-radius:999px;overflow:hidden';
-          const pdfFill=previewWindow.document.createElement('i');pdfFill.id='previewPdfProgressBar';pdfFill.style.cssText='display:block;height:100%;width:0;background:#287a3f;transition:width .2s';pdfTrack.appendChild(pdfFill);
-          const pdfMeta=previewWindow.document.createElement('span');pdfMeta.id='previewPdfProgressMeta';pdfMeta.style.cssText='font-size:11px;color:#667069;min-width:70px;text-align:right';pdfMeta.textContent='Em andamento';
-          const pdfStyle=previewWindow.document.createElement('style');pdfStyle.textContent='@keyframes previewPdfIndeterminate{0%{transform:translateX(-120%)}55%{transform:translateX(170%)}100%{transform:translateX(320%)}}';previewWindow.document.head.appendChild(pdfStyle);
-          pdfProgress.append(pdfTrack,pdfMeta);
-          bar.append(status,closeBtn,printBtn,pdfBtn,pdfProgress);previewWindow.document.body.insertBefore(bar,previewWindow.document.body.firstChild);
-        } catch (error) {
-          if(previewWindow&&!previewWindow.closed)setPreviewWindowProgress(previewWindow,4,4,error&&error.message?error.message:'Não foi possível montar a prévia.',100,'error');
+        setSaving(false);
+        return !previewWindow.closed;
+      }
+      authenticatedRun().withSuccessHandler(function(result){
+        if(!finish())return;
+        if(!result.ok){setPreviewWindowProgress(previewWindow,4,4,result.message||'Não foi possível gerar o PDF.',100,'error');return;}
+        try{
+          const binary=atob(result.base64);
+          const bytes=new Uint8Array(binary.length);
+          for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+          const url=previewWindow.URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+          const doc=previewWindow.document;
+          doc.title=result.fileName||'Prévia do calendário';
+          doc.body.style.cssText='margin:0;display:flex;flex-direction:column;height:100vh;font:14px Arial,sans-serif';
+          const bar=doc.createElement('header');
+          bar.id='previewContextFeedback';
+          bar.style.cssText='display:flex;align-items:center;gap:16px;padding:12px;background:#edf3ee;color:#182a1f';
+          const download=doc.createElement('a');
+          download.href=url;
+          download.download=result.fileName||'calendario.pdf';
+          download.textContent='Baixar PDF';
+          const open=doc.createElement('a');
+          open.href=url;
+          open.target='_blank';
+          open.rel='noopener';
+          open.textContent='Abrir PDF para imprimir';
+          bar.append(download,open);
+          if(result.adaptation&&result.adaptation.applied){
+            const note=doc.createElement('span');
+            note.textContent=result.adaptation.message;
+            bar.appendChild(note);
+          }
+          const frame=doc.createElement('iframe');
+          frame.title='Prévia do PDF do calendário';
+          frame.style.cssText='flex:1;width:100%;border:0';
+          frame.src=url;
+          doc.body.replaceChildren(bar,frame);
+        }catch(error){
+          setPreviewWindowProgress(previewWindow,4,4,'Não foi possível abrir a prévia do PDF.',100,'error');
         }
-      }).withFailureHandler(function(error){if(!operationIsActive(previewToken))return;setSaving(false);if(state.previewCloseWatch){window.clearInterval(state.previewCloseWatch);state.previewCloseWatch=0;}state.activePreviewWindow=null;if(previewWindow&&!previewWindow.closed)setPreviewWindowProgress(previewWindow,4,4,error&&error.message?error.message:'Não foi possível abrir a prévia.',100,'error');}).getLivePreviewHtml(state.calendarRecord.id,state.appliedThemeId,previewToken);
+      }).withFailureHandler(function(error){
+        if(finish())setPreviewWindowProgress(previewWindow,4,4,error&&error.message?error.message:'Não foi possível gerar o PDF.',100,'error');
+      }).generateLivePreviewPdf(state.calendarRecord.id,state.appliedThemeId,token);
     }
 
     function clearOperationLifecycleTimers_() {
