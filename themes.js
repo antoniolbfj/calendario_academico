@@ -1335,6 +1335,16 @@ function buildPreviewMonth_(year, month, events, school, holidayData, exceptions
   const monthEnd = monthKey+'-'+pad2_(end.getUTCDate());
   const monthEvents = [];
   const dayItems = {};
+  const nonSchoolDays = {};
+  const specificColors = new Set(pdfMode ? readThemeEventTypeColors_(theme.eventTypeColors).map(function(item){
+    return item.eventTypeId;
+  }) : []);
+  function setNonSchoolColor_(iso,color,priority){
+    const previous=nonSchoolDays[iso];
+    if(!previous||priority>previous.priority||(priority===previous.priority&&color<previous.color)){
+      nonSchoolDays[iso]={color:color,priority:priority};
+    }
+  }
   const eventCellDisplay = THEME_CALENDAR_EVENT_DISPLAYS.indexOf(String(theme.calendarEventDisplay || '').toUpperCase()) !== -1 ? String(theme.calendarEventDisplay).toUpperCase() : 'DOTS';
 
   function addDayItem_(date, item) {
@@ -1379,6 +1389,14 @@ function buildPreviewMonth_(year, month, events, school, holidayData, exceptions
   events.forEach(function(event) {
     const type = eventTypeMap && eventTypeMap[event.eventTypeId];
     const color = themeColorForEventType_(theme, event.eventTypeId, type ? type.visualRole : 'PRINCIPAL');
+    if(pdfMode&&type&&type.schoolDayEffect==='NAO_LETIVO'&&eventIntersectsMonth_(event)){
+      const from=isIsoDate_(event.startDate)?event.startDate:event.endDate;
+      const to=isIsoDate_(event.endDate)?event.endDate:event.startDate;
+      const priority=specificColors.has(String(event.eventTypeId).trim())?3:1;
+      enumerateIsoDates_(from<monthStart?monthStart:from,to>monthEnd?monthEnd:to,function(iso){
+        setNonSchoolColor_(iso,color,priority);
+      });
+    }
     if(type && type.schoolPeriod){
       // A descrição persistida é sempre a descrição-base. Todo Tipo que
       // delimita período letivo projeta marcos canônicos independentes.
@@ -1396,7 +1414,11 @@ function buildPreviewMonth_(year, month, events, school, holidayData, exceptions
   const holidayColor = themeColorForVisualRole_(theme, 'ATENCAO');
   const exceptionColor = themeColorForVisualRole_(theme, 'DESTAQUE');
   const holidays = holidayItemsForMonth_(year,month,holidayData);
-  holidays.forEach(function(item){monthEvents.push({dateLabel:item.date.slice(8,10),sortDate:item.date,title:item.title,color:holidayColor});addDayItem_(item.date,{title:item.title,color:holidayColor,showTitle:true,endpoint:'single'});});
+  holidays.forEach(function(item){
+    monthEvents.push({dateLabel:item.date.slice(8,10),sortDate:item.date,title:item.title,color:holidayColor});
+    addDayItem_(item.date,{title:item.title,color:holidayColor,showTitle:true,endpoint:'single'});
+    if(pdfMode)setNonSchoolColor_(item.date,holidayColor,2);
+  });
   (exceptions||[]).filter(function(item){return item.date.slice(0,7)===monthKey;}).forEach(function(item){monthEvents.push({dateLabel:item.date.slice(8,10),sortDate:item.date,title:item.description,color:exceptionColor});addDayItem_(item.date,{title:item.description,color:exceptionColor,showTitle:true,endpoint:'single'});});
   monthEvents.sort(function(a,b){return String(a.sortDate||'').localeCompare(String(b.sortDate||''))||a.title.localeCompare(b.title,'pt-BR');});
 
@@ -1409,6 +1431,7 @@ function buildPreviewMonth_(year, month, events, school, holidayData, exceptions
       total:Number((school.byMonth||{})[monthKey]||0),
       schoolDays:new Set((school.dates||[]).filter(function(iso){return iso.slice(0,7)===monthKey;})),
       dayItems:dayItems,
+      nonSchoolDays:nonSchoolDays,
       events:monthEvents,
       display:eventCellDisplay
     };

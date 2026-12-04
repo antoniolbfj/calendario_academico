@@ -44,7 +44,6 @@ function calendarPdfMonthGrid_(month,x,y,width,gridRowHeight,theme,summaryLines)
   const dayWidth=width/7;
   const weekdays=dayWidth>=7?['Dom','Seg','Ter','Qua','Qui','Sex','Sáb']:['Do','Se','Te','Qa','Qi','Sx','Sá'];
   const weekend=normalizeHexColor_(theme.weekendColor,'#edf0ee');
-  const weekendInk=contrastRatio_(theme.pdfInk,weekend)>=4.5?theme.pdfInk:bestTextColorForBg_(weekend);
 
   weekdays.forEach(function(label,column){
     pieces.push(calendarPdfText_(label,x+column*dayWidth,headY,dayWidth,{center:true,bold:true,height:gridRowHeight,border:true}));
@@ -57,11 +56,15 @@ function calendarPdfMonthGrid_(month,x,y,width,gridRowHeight,theme,summaryLines)
     const date=month.key+'-'+pad2_(day);
     const isDay=day>0&&day<=month.dayCount;
     const weekendColumn=column===0||column===6;
+    const schoolDay=isDay&&month.schoolDays.has(date);
+    const nonSchoolDay=isDay&&!schoolDay&&month.nonSchoolDays&&month.nonSchoolDays[date];
+    const background=normalizeHexColor_(nonSchoolDay&&nonSchoolDay.color,weekendColumn?weekend:theme.pdfSurface);
+    const ink=contrastRatio_(theme.pdfInk,background)>=4.5?theme.pdfInk:bestTextColorForBg_(background);
     const items=(isDay&&month.display!=='NONE'&&month.dayItems[date])||[];
     const hasMarkers=items.length>0;
     pieces.push(calendarPdfText_(isDay?day:'',cellX,cellY,dayWidth,
-      {center:!hasMarkers,bold:isDay&&month.schoolDays.has(date),height:gridRowHeight,border:true,
-        background:weekendColumn?weekend:theme.pdfSurface,color:weekendColumn?weekendInk:theme.pdfInk}));
+      {center:!hasMarkers,bold:schoolDay,height:gridRowHeight,border:true,
+        background:background,color:ink}));
     if(hasMarkers){
       const visible=items.slice(0,dayWidth>=12?3:1);
       visible.forEach(function(item,i){
@@ -70,7 +73,7 @@ function calendarPdfMonthGrid_(month,x,y,width,gridRowHeight,theme,summaryLines)
       });
       if(dayWidth>=34&&month.display==='NAMES'){
         const label=calendarPdfWrap_(items[0].title,dayWidth-11)[0];
-        pieces.push(calendarPdfText_(label,cellX+6,cellY,dayWidth-11,{height:gridRowHeight,color:weekendColumn?weekendInk:theme.pdfInk}));
+        pieces.push(calendarPdfText_(label,cellX+6,cellY,dayWidth-11,{height:gridRowHeight,color:ink}));
       }
     }
   }
